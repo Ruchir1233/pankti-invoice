@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import type { Client, InvoiceItem, Invoice, Company } from '../lib/supabase'
-import { Plus, Trash2, X, Loader, ChevronDown } from 'lucide-react'
+import { Plus, Trash2, X, Loader, ChevronDown, GripVertical, ChevronUp } from 'lucide-react'
 
 const emptyItem = (): InvoiceItem => ({ particulars: '', hsn_code: '', qty: 1, rate: 0, amount: 0 })
 
@@ -65,6 +65,42 @@ export default function NewInvoiceForm({
       return next
     })
   }
+
+  // ---- reorder items: drag the grip handle (touch + mouse), or use the ▲▼ buttons ----
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([])
+  const dragRef = useRef<number | null>(null)
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const moveItem = (from: number, to: number) => setItems(p => {
+    if (to < 0 || to >= p.length || from === to) return p
+    const n = [...p]; const [it] = n.splice(from, 1); n.splice(to, 0, it); return n
+  })
+  const onDragStart = (e: React.PointerEvent, i: number) => {
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = i; setDragIdx(i)
+  }
+  const onDragMove = (e: React.PointerEvent) => {
+    const from = dragRef.current
+    if (from === null) return
+    const y = e.clientY
+    // auto-scroll the form when near the top/bottom edge
+    const sc = (e.currentTarget as HTMLElement).closest('.overflow-y-auto') as HTMLElement | null
+    if (sc) {
+      const r = sc.getBoundingClientRect()
+      if (y < r.top + 70) sc.scrollBy(0, -12)
+      else if (y > r.bottom - 70) sc.scrollBy(0, 12)
+    }
+    for (let j = 0; j < itemRefs.current.length; j++) {
+      const el = itemRefs.current[j]
+      if (!el) continue
+      const b = el.getBoundingClientRect()
+      if (y >= b.top && y <= b.bottom) {
+        if (j !== from) { moveItem(from, j); dragRef.current = j; setDragIdx(j) }
+        break
+      }
+    }
+  }
+  const onDragEnd = () => { dragRef.current = null; setDragIdx(null) }
 
   const subtotal = items.reduce((s, i) => s + (i.amount || 0), 0)
   const taxAmount = nonGst ? 0 : gstType === 'cgst_sgst'
@@ -270,13 +306,28 @@ export default function NewInvoiceForm({
             <label className="text-xs font-semibold text-gray-500 block mb-2">Line Items</label>
             <div className="space-y-3">
               {items.map((item, i) => (
-                <div key={i} className="bg-gray-50 rounded-xl p-3 space-y-2">
+                <div key={i} ref={el => { itemRefs.current[i] = el }}
+                  className={`rounded-xl p-3 space-y-2 transition-shadow ${dragIdx === i ? 'bg-orange-50 ring-2 ring-orange-300 shadow-lg' : 'bg-gray-50'}`}>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-gray-500">Item {i + 1}</span>
+                    <div className="flex items-center gap-1">
+                      {items.length > 1 && (
+                        <span onPointerDown={e => onDragStart(e, i)} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}
+                          title="Drag to reorder" aria-label="Drag to reorder"
+                          className="p-1.5 -ml-1.5 rounded-lg text-gray-400 hover:bg-gray-200 cursor-grab active:cursor-grabbing select-none"
+                          style={{ touchAction: 'none' }}>
+                          <GripVertical size={18} />
+                        </span>
+                      )}
+                      <span className="text-xs font-bold text-gray-500">Item {i + 1}</span>
+                    </div>
                     {items.length > 1 && (
-                      <button onClick={() => setItems(p => p.filter((_, idx) => idx !== i))}>
-                        <Trash2 size={14} className="text-red-400" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button type="button" disabled={i === 0} onClick={() => moveItem(i, i - 1)} title="Move up" className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-200 disabled:opacity-25"><ChevronUp size={16} /></button>
+                        <button type="button" disabled={i === items.length - 1} onClick={() => moveItem(i, i + 1)} title="Move down" className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-200 disabled:opacity-25"><ChevronDown size={16} /></button>
+                        <button type="button" onClick={() => setItems(p => p.filter((_, idx) => idx !== i))} title="Delete item" className="p-1.5 rounded-lg hover:bg-red-50">
+                          <Trash2 size={14} className="text-red-400" />
+                        </button>
+                      </div>
                     )}
                   </div>
                   {/* Particulars — big textarea */}
