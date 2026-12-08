@@ -18,7 +18,7 @@ const TYPES = {
 
 const SHEET_PX = 793.7 // 210mm at 96dpi
 
-function Preview({ invoice, capturing }: { invoice: Invoice; capturing: boolean }) {
+function Preview({ invoice }: { invoice: Invoice }) {
   const box = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(0.45)
   const [zoom, setZoom] = useState(1)           // 1 = fit to screen, up to 3x
@@ -58,7 +58,7 @@ function Preview({ invoice, capturing }: { invoice: Invoice; capturing: boolean 
   const step = (d: number) => setZoom(z => Math.min(3, Math.max(1, +(z + d).toFixed(2))))
   return (
     <div ref={box} className="w-full max-w-[794px] mx-auto" style={{ touchAction: 'pan-x pan-y' }}>
-      {!capturing && (
+      {(
         <div className="sticky top-0 z-10 flex items-center justify-end gap-1.5 pb-2">
           <button onClick={() => step(-0.5)} className="w-9 h-9 rounded-lg bg-white shadow text-lg font-bold text-slate-700">−</button>
           <button onClick={() => setZoom(1)} className="px-3 h-9 rounded-lg bg-white shadow text-xs font-semibold text-slate-700">{zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`}</button>
@@ -72,7 +72,7 @@ function Preview({ invoice, capturing }: { invoice: Invoice; capturing: boolean 
         </div>
       </div>
       {/* Hidden full-size copy used for PDF capture */}
-      {capturing && (
+      {invoice.invoice_type !== 'upload' && (
         <div style={{ position: 'fixed', left: 0, top: 0, zIndex: -1, pointerEvents: 'none', opacity: 0 }} aria-hidden>
           <InvoicePrint invoice={invoice} id="invoice-pdf-source" />
         </div>
@@ -91,6 +91,8 @@ export default function InvoicesTab({ filterClient, onClearFilter }: { filterCli
   const [editInvoice, setEditInvoice] = useState<Invoice | null>(null)
   const [selected, setSelected] = useState<Invoice | null>(null)
   const [busy, setBusy] = useState<'' | 'share' | 'download'>('')
+  const [prepared, setPrepared] = useState<pdf.Prepared | null>(null)
+  const [preparing, setPreparing] = useState(false)
   const [showType, setShowType] = useState(false)
   const [newType, setNewType] = useState<'gst' | 'nongst' | 'upload'>('gst')
   const [newEstimate, setNewEstimate] = useState(false)
@@ -124,7 +126,24 @@ export default function InvoicesTab({ filterClient, onClearFilter }: { filterCli
     return inv.clients?.name?.toLowerCase().includes(s) || String(inv.invoice_no).includes(s) || inv.date.includes(s)
   })
 
+  // Build the share file in the background as soon as an invoice is opened
+  useEffect(() => {
+    setPrepared(null)
+    if (!selected) return
+    let cancelled = false
+    setPreparing(true)
+    const t = setTimeout(async () => {
+      try {
+        const p = await pdf.prepareShare(selected)
+        if (!cancelled) setPrepared(p)
+      } catch { /* share button falls back to on-demand */ }
+      if (!cancelled) setPreparing(false)
+    }, 700)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [selected])
+
   async function run(kind: 'share' | 'download', inv: Invoice) {
+    if (kind === 'share' && prepared) { pdf.sharePrepared(prepared); return }
     setBusy(kind)
     await new Promise(r => setTimeout(r, 150))
     try {
@@ -215,9 +234,9 @@ export default function InvoicesTab({ filterClient, onClearFilter }: { filterCli
             className="p-2.5 bg-blue-50 hover:bg-blue-100 rounded-xl"><Pencil size={16} className="text-blue-600" /></button>
           <button onClick={() => setConfirmDel(selected)} title="Delete"
             className="p-2.5 bg-red-50 hover:bg-red-100 rounded-xl"><Trash2 size={16} className="text-red-500" /></button>
-          <button onClick={() => run('share', selected)} disabled={!!busy}
+          <button onClick={() => run('share', selected)} disabled={!!busy || (preparing && !prepared)}
             className="flex items-center gap-1.5 px-3 py-2.5 bg-green-500 text-white rounded-xl text-sm font-semibold disabled:opacity-60">
-            {busy === 'share' ? <Loader size={16} className="animate-spin" /> : <Share2 size={16} />}<span className="hidden sm:inline">Share</span>
+            {busy === 'share' || (preparing && !prepared) ? <Loader size={16} className="animate-spin" /> : <Share2 size={16} />}<span className="hidden sm:inline">Share</span>
           </button>
           <button onClick={() => run('download', selected)} disabled={!!busy}
             className="flex items-center gap-1.5 px-3 py-2.5 bg-orange-500 text-white rounded-xl text-sm font-semibold disabled:opacity-60">
@@ -268,7 +287,7 @@ export default function InvoicesTab({ filterClient, onClearFilter }: { filterCli
               </a>
             </div>
           ) : (
-            <Preview invoice={selected} capturing={!!busy} />
+            <Preview invoice={selected} />
           )}
         </div>
         {confirmModal}

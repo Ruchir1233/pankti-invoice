@@ -91,3 +91,37 @@ export async function shareUploaded(invoice: Invoice) {
   saveBlob(blob, name)
   setTimeout(() => window.open(`https://wa.me/?text=${encodeURIComponent(text + '\n\n(File downloaded — attach it here)')}`, '_blank'), 600)
 }
+
+// ---- Pre-prepared sharing -------------------------------------------------
+// Phones only allow the share sheet within a few seconds of a tap. Building the PDF takes
+// longer than that, so the file is prepared in the background when an invoice is opened and
+// sharePrepared() is then called straight from the tap.
+export type Prepared = { file: File; blob: Blob; name: string; text: string }
+
+export async function prepareShare(invoice: Invoice): Promise<Prepared> {
+  if (invoice.invoice_type === 'upload') {
+    const { blob, name, type } = await fetchUploaded(invoice)
+    const text = `Invoice No: ${String(invoice.invoice_no).padStart(2, '0')}\nTotal: ₹${invoice.total.toLocaleString('en-IN')}`
+    return { file: new File([blob], name, { type }), blob, name, text }
+  }
+  const blob = await generateInvoicePDF()
+  const name = fileNameFor(invoice)
+  const gst = invoice.invoice_type !== 'nongst'
+  const co = gst ? 'Pankti Engineering' : (invoice.company_name || 'Invoice')
+  const text = `${invoice.is_estimate ? 'Estimate' : 'Invoice'} No: ${docNo(invoice)}\nDate: ${new Date(invoice.date).toLocaleDateString('en-IN')}\nTotal: ₹${invoice.total.toLocaleString('en-IN')}\n\n${co}`
+  return { file: new File([blob], name, { type: 'application/pdf' }), blob, name, text }
+}
+
+// Call this directly from the click handler, with no await before it.
+export async function sharePrepared(p: Prepared) {
+  if (navigator.canShare && navigator.canShare({ files: [p.file] })) {
+    try {
+      await navigator.share({ files: [p.file], title: p.name, text: p.text })
+      return
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return
+    }
+  }
+  saveBlob(p.blob, p.name)
+  setTimeout(() => window.open(`https://wa.me/?text=${encodeURIComponent(p.text + '\n\n(PDF downloaded — attach it here)')}`, '_blank'), 600)
+}
