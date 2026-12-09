@@ -7,3 +7,6 @@
 
 html, body, #root { overflow-x: hidden; max-width: 100%; }
 body { overscroll-behavior-y: none; }
+
+/* Larger base text for easier reading */
+html { font-size: 112.5%; }
